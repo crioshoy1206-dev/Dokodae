@@ -97,4 +97,11 @@ function aiGate(req, res) {
   return u;
 }
 
-module.exports = { configured, fbConfig, verifyFirebaseToken, isOwner, issue, clear, read, aiGate };
+// Sonnet 5.5는 기본으로 생각(thinking)을 켜서, 짧은 max_tokens를 생각에 다 쓰면 빈 답이 와요. 바로 답만 받게 끄고 보내요.
+// (between_tools는 Sonnet 5.5만 받아서 AI_MODEL을 다른 모델로 바꾸면 붙이지 않아요)
+function aiModel() {
+  const model = process.env.AI_MODEL || 'claude-sonnet-5-5';
+  return model === 'claude-sonnet-5-5' ? { model, thinking: { type: 'between_tools' } } : { model };
+}
+
+module.exports = { configured, fbConfig, verifyFirebaseToken, isOwner, issue, clear, read, aiGate, aiModel };
