@@ -1005,6 +1005,7 @@
     return `<div class="card newtrip"><div class="big">${I('chat')} AI로 일정 가져오기</div>
       <div class="muted">메모, 카톡 대화, 엑셀에 적어 둔 일정을 붙여 넣거나 캡처·txt 파일을 올리면 날짜별 일정과 지도 동선을 만들어 드려요.</div>
       <textarea id="impText" rows="5" placeholder="예: 2/1 오사카 도착, 11시 도톤보리, 1시 구로몬 시장 점심, 4시 오사카성…">${esc(st.text || '')}</textarea>
+      <input type="text" id="impUrl" inputmode="url" autocomplete="off" aria-label="일정이 있는 페이지 주소" placeholder="또는 일정 페이지 주소 (https://…)" value="${esc(st.url || '')}" style="margin-top:8px">
       <div class="row" style="margin-top:8px"><label class="btn ghost" for="impFile" style="margin:0">${I('camera')} 캡처·txt 올리기</label><input type="file" id="impFile" accept="image/*,.txt,text/plain" multiple hidden>
       ${files.length ? `<span class="muted">${files.length}개 올림 <button class="tutskip" id="impClear">지우기</button></span>` : ''}</div>
       <p class="lmsg" id="impMsg">${esc(st.err || '')}</p>
@@ -1038,9 +1039,10 @@
   }
   async function runImport() {
     const st = S.imp = S.imp || {};
-    st.text = ($('#impText') || {}).value || '';
+    st.text = ($('#impText') || {}).value || ''; st.url = (($('#impUrl') || {}).value || '').trim();
     const files = st.files || [];
-    if (!st.text.trim() && !files.length) { st.err = '일정 글을 붙여 넣거나 캡처를 올려 주세요.'; return renderPlan(); }
+    if (!st.text.trim() && !files.length && !st.url) { st.err = '일정 글을 붙여 넣거나 캡처·주소를 넣어 주세요.'; return renderPlan(); }
+    if (st.url && !/^https?:\/\/\S+$/i.test(st.url)) { st.err = '주소는 https://로 시작하게 넣어 주세요.'; return renderPlan(); }
     if (!navigator.onLine) { st.err = '인터넷이 연결돼야 AI가 일정을 읽을 수 있어요.'; return renderPlan(); }
     st.err = ''; st.busy = 'AI가 일정을 읽는 중… (20초쯤 걸려요)'; renderPlan();
     try {
@@ -1050,7 +1052,7 @@
         else if (/^image\//.test(f.type)) images.push(...(await sliceImage(f)));
       }
       const ac = new AbortController(), to = setTimeout(() => ac.abort(), 90000);
-      const r = await fetch('/api/import', { signal: ac.signal, method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, images: images.slice(0, 5), today: nowJST().d }) });
+      const r = await fetch('/api/import', { signal: ac.signal, method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, url: st.url || undefined, images: images.slice(0, 5), today: nowJST().d }) });
       const j = await r.json().catch(() => ({})); clearTimeout(to);
       if (!r.ok || !j.plan) throw new Error(j.message || (r.status >= 500 ? '서버에 잠깐 문제가 생겼어요. 잠시 후 다시 해 주세요.' : '일정을 읽지 못했어요.'));
       const p = j.plan;
@@ -1852,7 +1854,7 @@
     if (t.id === 'impGo') return runImport();
     if (t.id === 'impSave') return saveImport();
     if (t.id === 'impBack') { S.imp.plan = null; return renderPlan(); }
-    if (t.id === 'impClear') { S.imp.files = []; S.imp.text = ($('#impText') || {}).value || ''; return renderPlan(); }
+    if (t.id === 'impClear') { S.imp.files = []; S.imp.text = ($('#impText') || {}).value || ''; S.imp.url = ($('#impUrl') || {}).value || ''; return renderPlan(); }
     if (t.id === 'tripMake') {
       const title = $('#ntTitle').value.trim(), a = $('#ntStart').value, b = $('#ntEnd').value, stay = $('#ntStay').value.trim(), msg = $('#ntMsg');
       if (!a || !b) { msg.textContent = '시작일과 마지막 날을 골라 주세요.'; return; }
@@ -1935,7 +1937,7 @@
     if (ev.target.id === 'payD' && S.payF) { S.payF.d = ev.target.value; payDraft(S.payF); return; }
     if (ev.target.id === 'simIn') { store.set('sim', ev.target.value); const n = nowJST(); return setDay(ev.target.value ? ev.target.value.slice(0, 10) : (inTrip(n) ? n.d : TRIP_START)); }
     if (ev.target.id === 'impFile' && ev.target.files.length) {
-      S.imp = S.imp || {}; S.imp.text = ($('#impText') || {}).value || '';
+      S.imp = S.imp || {}; S.imp.text = ($('#impText') || {}).value || ''; S.imp.url = ($('#impUrl') || {}).value || '';
       S.imp.files = (S.imp.files || []).concat([...ev.target.files]).slice(0, 6); S.imp.err = '';
       return renderPlan();
     }

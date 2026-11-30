@@ -1,5 +1,6 @@
 // AI 일정 가져오기: 메모·txt·카톡 캡처에서 여행 날짜와 장소를 읽어 도코데 일정(JSON)으로 바꿔요.
 // 필요한 환경 변수: ANTHROPIC_API_KEY, AI_MODEL (선택)
+const dns = require('dns').promises, net = require('net');
 
 const SYSTEM = `너는 한국인의 일본 여행 일정 메모를 구조화하는 도우미야.
 사용자가 붙여 넣은 글이나 캡처 이미지(카톡 대화, 메모, 엑셀, 블로그)에서 여행 일정을 읽어 아래 JSON 하나만 출력해. 설명이나 코드 블록 없이 JSON만.
@@ -30,7 +31,11 @@ module.exports = async function handler(req, res) {
   let body = req.body;
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = {}; } }
   body = body || {};
-  const text = String(body.text || '').slice(0, 20000);
+  let text = String(body.text || '').slice(0, 20000);
+  if (body.url) {
+    try { text = (text + '\n\n[공유 페이지에서 읽은 글]\n' + await fetchPage(String(body.url).trim())).slice(0, 40000); }
+    catch (e) { return res.status(422).json({ error: 'url', message: e.expose ? e.message : '주소에서 일정을 가져오지 못했어요. 주소가 맞는지, 로그인 없이 열리는 페이지인지 확인해 주세요.' }); }
+  }
   const imgs = (Array.isArray(body.images) ? body.images : []).filter((im) => im && typeof im.data === 'string' && im.data.length < 1500000 && /^image\/(jpeg|png|webp)$/.test(im.media_type)).slice(0, 6);
   if (!text.trim() && !imgs.length) return res.status(400).json({ error: 'empty', message: '일정 글이나 캡처를 넣어 주세요.' });
 
@@ -59,6 +64,58 @@ module.exports = async function handler(req, res) {
     return res.status(502).json({ error: 'upstream', message: 'AI에 연결하지 못했어요. 잠시 후 다시 해 주세요.' });
   }
 };
+
+// 공유 링크(블로그·노션 공개 페이지 등)의 HTML을 받아 글자만 뽑아요.
+// 서버가 대신 접속하므로 내부망 주소(localhost, 사설 IP 등)는 막아요.
+const BLOCK = new net.BlockList();
+[['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]].forEach(([a, n]) => BLOCK.addSubnet(a, n, 'ipv4'));
+[['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['64:ff9b::', 96], ['2002::', 16]].forEach(([a, n]) => BLOCK.addSubnet(a, n, 'ipv6'));
+function blockedIp(ip) {
+  const v4 = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  if (v4) ip = v4[1];
+  return BLOCK.check(ip, net.isIP(ip) === 6 ? 'ipv6' : 'ipv4');
+}
+function fail(m) { const e = new Error(m); e.expose = true; return e; }
+async function checkUrl(raw) {
+  let u; try { u = new URL(raw); } catch { throw fail('주소 형식이 올바르지 않아요. https://로 시작하는 주소를 넣어 주세요.'); }
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password) throw fail('http·https 주소만 가져올 수 있어요.');
+  if (u.port && !['80', '443'].includes(u.port)) throw fail('이 주소는 가져올 수 없어요.');
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  const addrs = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true }).catch(() => []);
+  if (!addrs.length) throw fail('주소를 찾지 못했어요. 주소가 맞는지 확인해 주세요.');
+  if (addrs.some((a) => blockedIp(a.address))) throw fail('이 주소는 가져올 수 없어요.');
+  return u;
+}
+// shortcut: DNS 확인과 실제 접속 사이에 주소가 바뀌는 공격(DNS rebinding)은 못 막아요. 민감한 내부망과 같은 곳에 배포하면 고정 IP 접속으로 바꿔야 해요.
+async function fetchPage(raw) {
+  let u = await checkUrl(raw), r;
+  const deadline = AbortSignal.timeout(10000);
+  for (let hop = 0; ; hop++) {
+    r = await fetch(u, { redirect: 'manual', signal: deadline, headers: { 'user-agent': 'Mozilla/5.0 (compatible; DokodaeImport/1.0)', accept: 'text/html,text/plain' } });
+    if (r.status < 300 || r.status >= 400) break;
+    if (hop >= 3 || !r.headers.get('location')) throw fail('주소가 너무 여러 번 다른 곳으로 넘어가요.');
+    u = await checkUrl(new URL(r.headers.get('location'), u).href);
+  }
+  if (!r.ok) throw fail(`페이지를 열지 못했어요 (${r.status}). 로그인 없이 열리는 공개 링크인지 확인해 주세요.`);
+  if (!/text\/(html|plain)|xhtml/i.test(r.headers.get('content-type') || '')) throw fail('웹페이지(글) 주소만 가져올 수 있어요.');
+  const reader = r.body.getReader(), chunks = []; let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value); size += value.length;
+    if (size > 2000000) { reader.cancel(); break; } // 2MB까지만 읽어요
+  }
+  const t = htmlText(Buffer.concat(chunks).toString('utf8'));
+  if (t.length < 30) throw fail('페이지에서 글을 거의 찾지 못했어요. 앱 안에서만 보이는 페이지라면 내용을 복사해 붙여 넣어 주세요.');
+  return t.slice(0, 30000);
+}
+function htmlText(h) {
+  return h.replace(/<(script|style|noscript|svg|template)[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(br|\/p|\/div|\/li|\/tr|\/h\d)[^>]*>/gi, '\n').replace(/<\/t[dh]>/gi, '\t').replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+    .replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+}
+module.exports.htmlText = htmlText; module.exports.checkUrl = checkUrl;
 
 function parsePlan(s) {
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
