@@ -18,6 +18,7 @@ const SYSTEM = `너는 한국인의 일본 여행 일정 메모를 구조화하�
 - ja에는 지도 검색에 쓸 일본어 이름을 써 (예: 도톤보리 → 道頓堀). 모르면 영어 이름.
 - 숙소가 있으면 stay에 넣고, 체크인처럼 숙소에 가는 일정도 장소로 넣어.
 - end는 마지막 날짜. 여행은 30일을 넘지 않아.
+- [페이지 스크립트 속 글]은 웹페이지 코드에서 뽑은 문자열이라 버튼 이름 같은 화면 문구가 섞여 있어. 날짜·시각·장소가 이어지는 부분만 일정으로 읽어.
 - 일정이 아니라고 판단되면 {"error":"일정을 찾지 못했어요"}만 출력해.`;
 
 module.exports = async function handler(req, res) {
@@ -32,7 +33,7 @@ module.exports = async function handler(req, res) {
   body = body || {};
   let text = String(body.text || '').slice(0, 20000);
   if (body.url) {
-    try { text = (text + '\n\n[공유 페이지에서 읽은 글]\n' + await fetchPage(String(body.url).trim())).slice(0, 25000); }
+    try { text = (text + '\n\n[공유 페이지에서 읽은 글]\n' + await fetchPage(String(body.url).trim())).slice(0, 45000); }
     catch (e) { return res.status(422).json({ error: 'url', message: e.expose ? e.message : '주소에서 일정을 가져오지 못했어요. 주소가 맞는지, 로그인 없이 열리는 페이지인지 확인해 주세요.' }); }
   }
   const imgs = (Array.isArray(body.images) ? body.images : []).filter((im) => im && typeof im.data === 'string' && im.data.length < 1500000 && /^image\/(jpeg|png|webp)$/.test(im.media_type)).slice(0, 6);
@@ -40,7 +41,7 @@ module.exports = async function handler(req, res) {
 
   const today = String(body.today || '').match(/^\d{4}-\d{2}-\d{2}$/) ? body.today : new Date().toISOString().slice(0, 10);
   const content = imgs.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.media_type, data: im.data } }));
-  content.push({ type: 'text', text: `[오늘] ${today}\n\n[일정 자료]\n${text.trim() || '(위 캡처 이미지를 읽어 주세요)'}` });
+  content.push({ type: 'text', text: `[오늘] ${today}\n\n[일정 자료] (사용자가 직접 쓴 글이 공유 페이지 내용과 다르면 사용자 글을 우선해)\n${text.trim() || '(위 캡처 이미지를 읽어 주세요)'}` });
 
   try {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
@@ -86,35 +87,63 @@ async function checkUrl(raw) {
   return u;
 }
 // shortcut: DNS 확인과 실제 접속 사이에 주소가 바뀌는 공격(DNS rebinding)은 못 막아요. 민감한 내부망과 같은 곳에 배포하면 고정 IP 접속으로 바꿔야 해요.
-async function fetchPage(raw) {
-  let u = await checkUrl(raw), r;
-  const deadline = AbortSignal.timeout(10000);
+async function get(u, signal, max) {
+  let r;
   for (let hop = 0; ; hop++) {
-    r = await fetch(u, { redirect: 'manual', signal: deadline, headers: { 'user-agent': 'Mozilla/5.0 (compatible; DokodaeImport/1.0)', accept: 'text/html,text/plain' } });
+    r = await fetch(u, { redirect: 'manual', signal, headers: { 'user-agent': 'Mozilla/5.0 (compatible; DokodaeImport/1.0)' } });
     if (r.status < 300 || r.status >= 400) break;
     if (hop >= 3 || !r.headers.get('location')) throw fail('주소가 너무 여러 번 다른 곳으로 넘어가요.');
     u = await checkUrl(new URL(r.headers.get('location'), u).href);
   }
   if (!r.ok) throw fail(`페이지를 열지 못했어요 (${r.status}). 로그인 없이 열리는 공개 링크인지 확인해 주세요.`);
-  if (!/text\/(html|plain)|xhtml/i.test(r.headers.get('content-type') || '')) throw fail('웹페이지(글) 주소만 가져올 수 있어요.');
   const reader = r.body.getReader(), chunks = []; let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value); size += value.length;
-    if (size > 2000000) { reader.cancel(); break; } // 2MB까지만 읽어요
+    if (size > max) { reader.cancel(); break; }
   }
-  const t = htmlText(Buffer.concat(chunks).toString('utf8'));
-  if (t.length < 30) throw fail('페이지에서 글을 거의 찾지 못했어요. 앱 안에서만 보이는 페이지라면 내용을 복사해 붙여 넣어 주세요.');
-  return t.slice(0, 20000);
+  return { u, type: r.headers.get('content-type') || '', body: Buffer.concat(chunks).toString('utf8') };
+}
+async function fetchPage(raw) {
+  const deadline = AbortSignal.timeout(12000);
+  const page = await get(await checkUrl(raw), deadline, 2000000); // 2MB까지만 읽어요
+  if (!/text\/(html|plain)|xhtml/i.test(page.type)) throw fail('웹페이지(글) 주소만 가져올 수 있어요.');
+  // 탭·"1일차" 버튼 안 일정은 HTML이 아니라 JS 데이터에 들어 있는 경우가 많아서, 같은 사이트의 스크립트에서 글자도 뽑아요
+  let js = '', n = 0;
+  for (const [, attrs, code] of page.body.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    const src = (attrs.match(/\bsrc\s*=\s*["']?([^"'\s>]+)/i) || [])[1];
+    let c = code;
+    if (src) {
+      try {
+        const su = new URL(src, page.u);
+        if (su.host !== page.u.host || n++ >= 4) continue;
+        c = (await get(await checkUrl(su.href), deadline, 1000000)).body;
+      } catch (e) { continue; }
+    }
+    js += scriptText(c);
+    if (js.length > 20000) break;
+  }
+  const t = htmlText(page.body);
+  if (t.length + js.length < 30) throw fail('페이지에서 글을 거의 찾지 못했어요. 앱 안에서만 보이는 페이지라면 내용을 복사해 붙여 넣어 주세요.');
+  return t.slice(0, 20000) + (js ? '\n\n[페이지 스크립트 속 글 (버튼·탭 안 내용일 수 있어요)]\n' + js.slice(0, 20000) : '');
+}
+// 스크립트에서 한글·일본어·시각·날짜가 든 문자열만 순서대로 뽑아요 (코드는 버려서 토큰을 아껴요)
+function scriptText(code) {
+  const out = [];
+  for (const [m] of code.matchAll(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g)) {
+    let v = m.slice(1, -1).replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\n/g, '\n').replace(/\\(.)/g, '$1');
+    if (/[가-힣ぁ-ヿ一-龯]|\d{1,2}[:/]\d{2}/.test(v)) out.push(/</.test(v) ? htmlText(v) : v.trim());
+  }
+  return out.length ? out.join(' | ') + '\n' : '';
 }
 function htmlText(h) {
-  return h.replace(/<(script|style|noscript|svg|template)[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ')
+  return h.replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<(br|\/p|\/div|\/li|\/tr|\/h\d)[^>]*>/gi, '\n').replace(/<\/t[dh]>/gi, '\t').replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
     .replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
 }
-module.exports.htmlText = htmlText; module.exports.checkUrl = checkUrl;
+module.exports.htmlText = htmlText; module.exports.scriptText = scriptText; module.exports.checkUrl = checkUrl;
 
 function parsePlan(s) {
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
