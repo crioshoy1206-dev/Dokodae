@@ -997,7 +997,7 @@
       return `<div class="card newtrip"><div class="big">${I('cal')} 이렇게 읽었어요</div>
         <div style="margin-top:6px"><b>${esc(p.title)}</b> · ${esc(p.start)} ~ ${esc(p.end)}${p.stay ? ' · ' + esc(p.stay) : ''}</div>
         ${p.notes ? `<div class="tip">${I('bulb')} ${esc(p.notes)}</div>` : ''}
-        ${impCheckHTML(p, nStops, found)}
+        ${impKeys().length > (st.step || 0) ? impStepHTML() : `<div class="muted" style="margin-top:6px">장소 ${nStops}곳 확인을 마쳤어요. 지도에 찍힌 곳은 ${found}곳이에요. <button class="tutskip" id="impRe">처음부터 다시 확인</button></div>`}
         <div class="row" style="margin-top:10px"><button class="btn" id="impSave">${I('cal')} 이 일정으로 만들기</button><button class="btn ghost" id="impBack">다시 넣기</button></div></div>`;
     }
     const files = st.files || [];
@@ -1011,21 +1011,32 @@
       <button class="btn" id="impGo" style="width:100%" ${st.busy ? 'disabled' : ''}>${st.busy ? esc(st.busy) : 'AI로 일정 만들기'}</button></div>`;
   }
   // 가져온 장소 위치 확인: 이상해 보이는 곳을 위로 올리고, 틀린 곳은 사용자가 직접 검색하거나 지도에서 찍어요 (AI는 안 써요)
-  function impCheckHTML(p, nStops, found) {
-    const st = S.imp, rows = [];
-    p.days.forEach((d, di) => d.stops.forEach((s, si) => rows.push({ d, s, k: di + '.' + si })));
-    const sus = rows.filter((r) => r.s.why).length;
-    rows.sort((a, b) => !!b.s.why - !!a.s.why);
-    return `<div class="k" style="margin-top:12px">${I('pin')} 위치 확인</div>
-      <div class="muted">장소 ${nStops}곳 중 ${found}곳을 지도에서 찾았어요. ${sus ? `확인이 필요한 ${sus}곳을 위에 노란색으로 모았어요. ` : ''}맞으면 그대로 두고, 틀린 곳만 고쳐 주세요.</div>
-      <div class="impchk">${rows.map(({ d, s, k }) => `<div class="improw${s.why ? ' sus' : ''}">
-        <div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:6px"><div style="min-width:0;flex:1"><b>${esc(d.date.slice(5).replace('-', '/'))} ${esc(s.t)} ${esc(s.n)}</b>
-          <small>${s.why ? esc(s.why) + ' · ' : ''}${esc(s.addr || (s.lat == null ? '위치 없음' : ''))}</small></div>
-          <div class="row" style="flex-wrap:nowrap;gap:4px">${s.lat != null ? `<button class="tag" data-impsee="${k}">지도</button>` : ''}<button class="tag" data-impfix="${k}">고치기</button></div></div>
-        ${st.fix && st.fix.k === k ? `<div class="row" style="flex-wrap:nowrap;margin-top:6px"><input type="search" id="impQ" value="${esc(st.fix.q || '')}" placeholder="장소 검색 (일본어도 돼요)" aria-label="장소 검색" style="flex:1;min-width:0"><button class="btn ghost sm" id="impGoQ">찾기</button></div>
-          ${st.fix.res ? `<div class="pres">${st.fix.res.length ? st.fix.res.map((r, j) => `<button class="pr" data-impres="${j}"><b>${esc(r.name)}</b><small>${esc(r.addr)}</small></button>`).join('') : '<div class="muted">찾는 장소가 없어요. 다른 이름이나 일본어로 찾아보세요.</div>'}</div>` : ''}
-          <div class="row" style="margin-top:6px"><button class="btn ghost sm" id="impPick">${I('map')} 지도에서 찍기</button>${s.lat != null ? '<button class="tutskip" id="impOk">지금 위치가 맞아요</button>' : ''}</div>` : ''}
-      </div>`).join('')}</div>`;
+  // 가져온 장소를 일정 순서대로 하나씩 지도에 보여 주고 "여기가 맞나요?"를 물어요. 틀리면 사용자가 직접 검색하거나 지도에서 찍어요 (AI는 안 써요)
+  const impKeys = () => S.imp.plan.days.flatMap((d, di) => d.stops.map((x, si) => di + '.' + si));
+  function impStepHTML() {
+    const st = S.imp, keys = impKeys(), k = keys[st.step || 0], s = impStop(k), d = st.plan.days[+k.split('.')[0]];
+    return `<div class="impstep${s.why ? ' sus' : ''}" aria-live="polite">
+      <div class="muted">${I('pin')} 장소 확인 ${(st.step || 0) + 1} / ${keys.length}</div>
+      <div style="margin-top:4px"><b>${esc(d.date.slice(5).replace('-', '/'))} ${esc(s.t)} ${esc(s.n)}</b></div>
+      <small>${esc(s.addr || '위치 없음')}</small>
+      ${s.why ? `<div class="sustip">${esc(s.why)}</div>` : ''}
+      ${s.lat != null ? `<div style="margin-top:8px;font-weight:700">지도에 찍힌 곳이 맞나요?</div>
+        <div class="row" style="margin-top:6px"><button class="btn sm" id="impOk">맞아요, 다음</button><button class="btn ghost sm" id="impFixT">아니요, 고칠게요</button></div>`
+        : `<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="impOk">위치 없이 다음</button></div>`}
+      ${st.fix ? `<div class="row" style="flex-wrap:nowrap;margin-top:8px"><input type="search" id="impQ" value="${esc(st.fix.q || '')}" placeholder="장소 검색 (일본어도 돼요)" aria-label="장소 검색" style="flex:1;min-width:0"><button class="btn ghost sm" id="impGoQ">찾기</button></div>
+        ${st.fix.res ? `<div class="pres">${st.fix.res.length ? st.fix.res.map((r, j) => `<button class="pr" data-impres="${j}"><b>${esc(r.name)}</b><small>${esc(r.addr)}</small></button>`).join('') : '<div class="muted">찾는 장소가 없어요. 다른 이름이나 일본어로 찾아보세요.</div>'}</div>` : ''}
+        <div class="row" style="margin-top:6px"><button class="btn ghost sm" id="impPick">${I('map')} 지도에서 찍기</button></div>` : ''}
+      <div class="row" style="margin-top:8px;justify-content:space-between">${st.step ? '<button class="tutskip" id="impPrev">이전</button>' : '<span></span>'}<button class="tutskip" id="impSkipAll">나머지는 확인 안 하고 넘어가기</button></div>
+    </div>`;
+  }
+  function impGo(i) {
+    const st = S.imp, keys = impKeys(); st.step = i;
+    const k = keys[i], s = k && impStop(k);
+    st.fix = s && s.lat == null ? { k, q: s.ja || s.n } : null;
+    renderPlan();
+    if (!s) { pickLayer.clearLayers(); return; }
+    impSee(k);
+    if (!isDesk()) setSheet('half');
   }
   const impStop = (k) => { const [di, si] = k.split('.').map(Number); return S.imp.plan.days[di].stops[si]; };
   // 그날 다른 장소들의 가운데(중앙값)에서 30km 넘게 떨어졌거나 못 찾은 곳을 "확인 필요"로 표시해요
@@ -1044,13 +1055,13 @@
   function impSet(k, lat, lng, addr) {
     Object.assign(impStop(k), { lat: +(+lat).toFixed(5), lng: +(+lng).toFixed(5), addr, why: '' });
     S.imp.fix = null; S.imp.found = S.imp.plan.days.flatMap((d) => d.stops).filter((s) => s.lat != null).length;
-    impSee(k); renderPlan();
+    renderPlan(); impSee(k);
   }
   function impSee(k) {
     const s = impStop(k); if (s.lat == null) return;
     pickLayer.clearLayers();
     L.marker([s.lat, s.lng], { icon: L.divIcon({ className: '', html: '<div class="pin draft">' + I('pin') + '</div>', iconSize: [26, 26], iconAnchor: [13, 13] }), zIndexOffset: 2000 }).addTo(pickLayer).bindTooltip(s.n, { permanent: true, direction: 'right', offset: [14, 0], className: 'lb' });
-    map.setView([s.lat, s.lng], 15);
+    focusLL(L.latLng(s.lat, s.lng), 15);
   }
   async function impSearch() {
     const f = S.imp.fix, q = (($('#impQ') || {}).value || '').trim(); f.q = q;
@@ -1116,9 +1127,11 @@
         const res = await Promise.all(all.slice(i, i + 4).map(geocode));
         res.forEach((g, k) => { if (g) { Object.assign(all[i + k], g); found++; } });
       }
-      impFlag(p); st.plan = p; st.found = found; st.fix = null;
+      impFlag(p); st.plan = p; st.found = found; st.fix = null; st.step = 0; st.first = true;
     } catch (e) { st.err = e.name === 'AbortError' ? '시간이 너무 오래 걸려서 멈췄어요. 일정을 나눠서 넣어 보세요.' : !navigator.onLine ? '인터넷 연결이 끊겼어요. 연결되면 다시 해 주세요.' : (e.message || '일정을 읽지 못했어요.'); }
-    st.busy = ''; renderPlan();
+    st.busy = '';
+    if (st.first) { st.first = false; return impGo(0); }
+    renderPlan();
   }
   function saveImport() {
     const p = S.imp.plan; pickLayer.clearLayers();
@@ -1907,12 +1920,14 @@
     if (t.id === 'impGo') return runImport();
     if (t.id === 'impSave') return saveImport();
     if (t.id === 'impBack') { S.imp.plan = null; S.imp.fix = null; pickLayer.clearLayers(); return renderPlan(); }
-    if (t.dataset.impsee) { impSee(t.dataset.impsee); if (!isDesk()) setSheet('peek'); return; }
-    if (t.dataset.impfix) { S.imp.fix = S.imp.fix && S.imp.fix.k === t.dataset.impfix ? null : { k: t.dataset.impfix, q: impStop(t.dataset.impfix).ja || impStop(t.dataset.impfix).n }; renderPlan(); const q = $('#impQ'); if (q) q.focus(); return; }
+    if (t.id === 'impFixT') { const k = impKeys()[S.imp.step]; S.imp.fix = S.imp.fix ? null : { k, q: impStop(k).ja || impStop(k).n }; renderPlan(); const q = $('#impQ'); if (q) q.focus(); return; }
     if (t.id === 'impGoQ') return impSearch();
     if (t.closest('[data-impres]')) { const r = S.imp.fix.res[+t.closest('[data-impres]').dataset.impres]; return impSet(S.imp.fix.k, r.lat, r.lng, r.name + (r.addr ? ', ' + r.addr : '')); }
-    if (t.id === 'impOk') { impStop(S.imp.fix.k).why = ''; S.imp.fix = null; return renderPlan(); }
-    if (t.id === 'impPick') { S.picking = true; S.impPick = S.imp.fix.k; map.getContainer().classList.add('picking'); if (!isDesk()) setSheet('peek'); return pickBar(true); }
+    if (t.id === 'impOk') { impStop(impKeys()[S.imp.step]).why = ''; return impGo(S.imp.step + 1); }
+    if (t.id === 'impPrev') return impGo(S.imp.step - 1);
+    if (t.id === 'impSkipAll') return impGo(impKeys().length);
+    if (t.id === 'impRe') return impGo(0);
+    if (t.id === 'impPick') { S.picking = true; S.impPick = impKeys()[S.imp.step]; map.getContainer().classList.add('picking'); if (!isDesk()) setSheet('peek'); return pickBar(true); }
     if (t.id === 'impClear') { S.imp.files = []; S.imp.text = ($('#impText') || {}).value || ''; S.imp.url = ($('#impUrl') || {}).value || ''; return renderPlan(); }
     if (t.id === 'tripMake') {
       const title = $('#ntTitle').value.trim(), a = $('#ntStart').value, b = $('#ntEnd').value, stay = $('#ntStay').value.trim(), msg = $('#ntMsg');
@@ -2019,7 +2034,7 @@
     if (S.picking && S.impPick && S.imp && S.imp.plan) {
       const k = S.impPick; S.picking = false; S.impPick = null; map.getContainer().classList.remove('picking'); pickBar(false);
       impSet(k, e.latlng.lat, e.latlng.lng, '지도에서 고른 곳');
-      if (!isDesk()) setSheet('full');
+      if (!isDesk()) setSheet('half');
       return;
     }
     if (!S.picking || !S.edit) return;

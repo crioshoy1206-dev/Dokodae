@@ -286,12 +286,11 @@ body{font-variant-emoji:text}
 .impday b{color:var(--ink);margin-right:4px}
 .impday span{display:inline-block;margin-right:8px}
 .impday span.nf{text-decoration:underline dotted var(--warn)}
-.impchk{margin-top:8px;display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto}
-.improw{border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:14px}
-.improw .tag{white-space:nowrap}
-.improw small{display:block;color:var(--sub);font-size:12px;overflow-wrap:anywhere}
-.improw.sus{background:#FFF6D1;border-color:#E9C23A}
-@media (prefers-color-scheme:dark){.improw.sus{background:#3A3215;border-color:#8C7220}}
+.impstep{margin-top:10px;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:14px}
+.impstep small{display:block;color:var(--sub);font-size:12px;overflow-wrap:anywhere}
+.impstep.sus{border-color:#E9C23A}
+.sustip{margin-top:6px;background:#FFF6D1;color:#7A5B00;border-radius:6px;padding:5px 8px;font-size:13px}
+@media (prefers-color-scheme:dark){.impstep.sus{border-color:#8C7220}.sustip{background:#3A3215;color:#F2D675}}
 .tripitem{display:flex;flex-direction:column;align-items:flex-start;width:100%;text-align:left;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:8px 12px;margin-top:6px;font:inherit}
 .tripitem span{font-size:12px;color:var(--sub)}
 .tripitem.on{border-color:var(--pri);box-shadow:inset 3px 0 0 var(--pri)}
