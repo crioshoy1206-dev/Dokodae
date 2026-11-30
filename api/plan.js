@@ -86,7 +86,7 @@ module.exports = async function handler(req, res) {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: process.env.AI_MODEL || 'claude-sonnet-5-5', max_tokens: 3000, system: mode === 'suggest' ? SUGGEST : POLISH, messages: [{ role: 'user', content: user }] }),
+      body: JSON.stringify({ ...require('./_session').aiModel(), max_tokens: 3000, system: mode === 'suggest' ? SUGGEST : POLISH, messages: [{ role: 'user', content: user }] }),
     });
     const data = await r.json();
     if (!r.ok) { console.error('anthropic error', r.status, JSON.stringify(data).slice(0, 500)); return res.status(502).json({ error: 'upstream', message: 'AI 응답을 받지 못했어요. 잠시 후 다시 해 주세요.' }); }

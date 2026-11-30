@@ -48,7 +48,7 @@ module.exports = async function handler(req, res) {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: process.env.AI_MODEL || 'claude-sonnet-5-5', max_tokens: 12000, system: SYSTEM, messages: [{ role: 'user', content }] })
+      body: JSON.stringify({ ...require('./_session').aiModel(), max_tokens: 12000, system: SYSTEM, messages: [{ role: 'user', content }] })
     });
     const data = await r.json();
     if (!r.ok) {

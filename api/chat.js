@@ -62,7 +62,7 @@ module.exports = async function handler(req, res) {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
-        model: process.env.AI_MODEL || 'claude-sonnet-5-5',
+        ...require('./_session').aiModel(),
         max_tokens: mode === 'phrase' ? 300 : 900,
         system,
         messages
@@ -74,6 +74,10 @@ module.exports = async function handler(req, res) {
       return res.status(502).json({ error: 'upstream', message: 'AI 응답을 받지 못했어요. 잠시 후 다시 시도해 주세요.' });
     }
     const text = (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n').trim();
+    if (!text) {
+      console.error('empty answer', data.stop_reason, JSON.stringify(data.usage));
+      return res.status(502).json({ error: 'empty', message: data.stop_reason === 'refusal' ? '이 질문에는 AI가 답하지 않았어요. 질문을 조금 바꿔서 다시 물어봐 주세요.' : 'AI 답이 비어 있었어요. 잠시 후 다시 물어봐 주세요.' });
+    }
     return res.status(200).json({ text });
   } catch (e) {
     console.error(e);
