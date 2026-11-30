@@ -1051,7 +1051,7 @@
         if (/^text\/|\.txt$/i.test(f.type || f.name)) text += '\n\n' + (await f.text()).slice(0, 15000);
         else if (/^image\//.test(f.type)) images.push(...(await sliceImage(f)));
       }
-      const ac = new AbortController(), to = setTimeout(() => ac.abort(), 90000);
+      const ac = new AbortController(), to = setTimeout(() => ac.abort(), 180000);
       const r = await fetch('/api/import', { signal: ac.signal, method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, url: st.url || undefined, images: images.slice(0, 5), today: nowJST().d }) });
       const j = await r.json().catch(() => ({})); clearTimeout(to);
       if (!r.ok || !j.plan) throw new Error(j.message || (r.status >= 500 ? '서버에 잠깐 문제가 생겼어요. 잠시 후 다시 해 주세요.' : '일정을 읽지 못했어요.'));

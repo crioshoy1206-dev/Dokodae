@@ -19,6 +19,7 @@ const SYSTEM = `너는 한국인의 일본 여행 일정 메모를 구조화하�
 - 숙소가 있으면 stay에 넣고, 체크인처럼 숙소에 가는 일정도 장소로 넣어.
 - end는 마지막 날짜. 여행은 30일을 넘지 않아.
 - [페이지 스크립트 속 글]은 웹페이지 코드에서 뽑은 문자열이라 버튼 이름 같은 화면 문구가 섞여 있어. 날짜·시각·장소가 이어지는 부분만 일정으로 읽어.
+- 후보·대안·추천 장소가 많은 자료면 하루에 실제로 갈 대표 일정만 stops에 넣고(하루 12곳 이하), 나머지 후보는 그 날 가까운 장소의 m에 짧게 적어. JSON이 길어져 끊기지 않게 m·todo는 짧게.
 - 일정이 아니라고 판단되면 {"error":"일정을 찾지 못했어요"}만 출력해.`;
 
 module.exports = async function handler(req, res) {
@@ -47,7 +48,7 @@ module.exports = async function handler(req, res) {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: process.env.AI_MODEL || 'claude-sonnet-5-5', max_tokens: 6000, system: SYSTEM, messages: [{ role: 'user', content }] })
+      body: JSON.stringify({ model: process.env.AI_MODEL || 'claude-sonnet-5-5', max_tokens: 12000, system: SYSTEM, messages: [{ role: 'user', content }] })
     });
     const data = await r.json();
     if (!r.ok) {
@@ -56,6 +57,7 @@ module.exports = async function handler(req, res) {
     }
     const out = (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('').trim();
     const plan = parsePlan(out);
+    if (!plan) console.error('import parse fail', data.stop_reason, JSON.stringify(data.usage), text.length, out.slice(0, 300), '…', out.slice(-300));
     if (!plan) return res.status(422).json({ error: 'parse', message: '일정을 읽지 못했어요. 날짜와 장소가 보이게 다시 넣어 주세요.' });
     if (plan.error) return res.status(422).json({ error: 'not_plan', message: plan.error });
     return res.status(200).json({ plan: clean(plan) });
