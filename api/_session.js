@@ -80,4 +80,21 @@ function read(req) {
   }
 }
 
-module.exports = { configured, fbConfig, verifyFirebaseToken, isOwner, issue, clear, read };
+// AI 함수 공통 입구: 로그인한 사람만, 한 사람당 하루 AI_DAILY_LIMIT번(기본 30)까지. 주인(OWNER_EMAILS)은 제한 없음.
+// 통과하면 사용자, 막히면 응답을 보내고 null.
+// shortcut: 서버 인스턴스마다 따로 세는 메모리 카운터라 인스턴스가 여럿 뜨거나 재시작되면 한도가 느슨해져요. 사용자가 늘면 Firestore 같은 저장소에 세도록 바꿔야 해요.
+const USE = new Map();
+function aiGate(req, res) {
+  if (!configured()) { res.status(503).json({ error: 'no_login', message: '로그인 설정이 없어 AI를 쓸 수 없어요.' }); return null; }
+  const u = read(req);
+  if (!u) { res.status(401).json({ error: 'need_login', message: '로그인하면 AI를 쓸 수 있어요.' }); return null; }
+  if (isOwner(u.email)) return u;
+  const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10), c = USE.get(u.id);
+  const n = c && c.day === day ? c.n : 0, max = Number(process.env.AI_DAILY_LIMIT) || 30;
+  if (n >= max) { res.status(429).json({ error: 'limit', message: `AI는 하루 ${max}번까지 쓸 수 있어요. 내일 다시 해 주세요.` }); return null; }
+  if (USE.size > 5000) USE.clear(); // 메모리가 끝없이 늘지 않게
+  USE.set(u.id, { day, n: n + 1 });
+  return u;
+}
+
+module.exports = { configured, fbConfig, verifyFirebaseToken, isOwner, issue, clear, read, aiGate };

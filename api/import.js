@@ -23,8 +23,7 @@ const SYSTEM = `너는 한국인의 일본 여행 일정 메모를 구조화하�
 module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
-  const SS = require('./_session');
-  if (SS.configured() && !SS.read(req)) return res.status(401).json({ error: 'need_login', message: '로그인하면 AI로 일정을 가져올 수 있어요.' });
+  if (!require('./_session').aiGate(req, res)) return; // 로그인 필수 + 하루 사용 한도
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return res.status(503).json({ error: 'no_key', message: 'AI로 일정 가져오기는 아직 준비 중이에요. 아래 새 여행 만들기로 날짜를 정하고 장소를 하나씩 넣어 주세요.' });
 
@@ -33,7 +32,7 @@ module.exports = async function handler(req, res) {
   body = body || {};
   let text = String(body.text || '').slice(0, 20000);
   if (body.url) {
-    try { text = (text + '\n\n[공유 페이지에서 읽은 글]\n' + await fetchPage(String(body.url).trim())).slice(0, 40000); }
+    try { text = (text + '\n\n[공유 페이지에서 읽은 글]\n' + await fetchPage(String(body.url).trim())).slice(0, 25000); }
     catch (e) { return res.status(422).json({ error: 'url', message: e.expose ? e.message : '주소에서 일정을 가져오지 못했어요. 주소가 맞는지, 로그인 없이 열리는 페이지인지 확인해 주세요.' }); }
   }
   const imgs = (Array.isArray(body.images) ? body.images : []).filter((im) => im && typeof im.data === 'string' && im.data.length < 1500000 && /^image\/(jpeg|png|webp)$/.test(im.media_type)).slice(0, 6);
@@ -107,7 +106,7 @@ async function fetchPage(raw) {
   }
   const t = htmlText(Buffer.concat(chunks).toString('utf8'));
   if (t.length < 30) throw fail('페이지에서 글을 거의 찾지 못했어요. 앱 안에서만 보이는 페이지라면 내용을 복사해 붙여 넣어 주세요.');
-  return t.slice(0, 30000);
+  return t.slice(0, 20000);
 }
 function htmlText(h) {
   return h.replace(/<(script|style|noscript|svg|template)[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ')

@@ -11,3 +11,4 @@
 
 ## 배포
 Vercel 프로젝트 `japan-trip-helper`에 연결합니다. AI 기능에는 `ANTHROPIC_API_KEY` 환경 변수가 필요하며, 키는 코드에 넣지 않습니다.
+AI는 로그인한 사람만 쓸 수 있고, 한 사람당 하루 `AI_DAILY_LIMIT`번(기본 30, `OWNER_EMAILS`는 제한 없음)까지 쓸 수 있습니다.

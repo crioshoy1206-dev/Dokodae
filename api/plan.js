@@ -63,8 +63,7 @@ function clean(mode, p, keys) {
 module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
-  const SS = require('./_session');
-  if (SS.configured() && !SS.read(req)) return res.status(401).json({ error: 'need_login', message: '로그인하면 AI 일정 도우미를 쓸 수 있어요.' });
+  if (!require('./_session').aiGate(req, res)) return; // 로그인 필수 + 하루 사용 한도
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return res.status(503).json({ error: 'no_key', message: 'AI 키가 아직 설정되지 않았어요.' });
   const code = process.env.ACCESS_CODE;
